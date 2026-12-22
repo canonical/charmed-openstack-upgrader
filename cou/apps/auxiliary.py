@@ -12,12 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Auxiliary application class."""
-import abc
 import base64
 import getpass
 import logging
 import os
 import tempfile
+from itertools import pairwise
 from typing import Optional
 
 import hvac
@@ -377,21 +377,23 @@ class CephMon(AuxiliaryApplication):
 class OVN(AuxiliaryApplication):
     """OVN generic application class."""
 
-    @abc.abstractmethod
-    def _check_ovn_support(self) -> None:
-        """Check OVN version to be implemented."""
+    # LTS boundaries for the OVN tracks in openstack_to_track_mapping.csv.
+    _lts_tracks = ((22, 3), (24, 3))
+
+    def _check_ovn_support(self, target: OpenStackRelease) -> None:
+        """Check the actual workload against the OVN track selected for this plan."""
+        target_track = self._get_track_from_channel(self.target_channel(target))
+        if self.is_subordinate or not self.units:
+            self._validate_ovn_support(self.workload_version, target_track)
+        else:
+            for unit in self.units.values():
+                self._validate_ovn_support(unit.workload_version, target_track)
 
     @staticmethod
-    def _validate_ovn_support(version: str) -> None:
-        """Validate COU OVN support.
-
-        COU does not support upgrade clouds with OVN version lower than 22.03.
-
-        :param version: Version of the OVN.
-        :type version: str
-        :raises ApplicationError: When workload version is lower than 22.03.0.
-        """
-        if Version(version) < Version("22.03.0"):
+    def _validate_ovn_support(version: str, target_track: str) -> None:
+        """Reject versions below 22.03 and transitions that require fail-safe upgrades."""
+        current = Version(version)
+        if current < Version("22.03.0"):
             raise ApplicationError(
                 (
                     "OVN versions lower than 22.03 are not supported. It's necessary to upgrade "
@@ -400,6 +402,23 @@ class OVN(AuxiliaryApplication):
                     "ovn-upgrade-2203.html"
                 )
             )
+
+        # Patch updates stay on the same track. Across tracks, OVN supports rolling
+        # upgrades from an LTS up to the next LTS, or from a non-LTS to that next LTS.
+        source = current.release[:2]
+        destination = Version(target_track).release[:2]
+        if source == destination:
+            return
+
+        for start, end in pairwise(OVN._lts_tracks):
+            if start <= source < destination <= end and (source == start or destination == end):
+                return
+
+        raise ApplicationError(
+            f"Cannot plan a rolling OVN upgrade from {version} to {target_track}. "
+            "This transition requires a fail-safe upgrade, which COU does not automate. "
+            "See https://docs.ovn.org/en/latest/intro/install/ovn-upgrades.html#fail-safe-upgrade"
+        )
 
     def _check_version_pinning(self) -> None:
         """Check if the version pinning is False.
@@ -417,10 +436,7 @@ class OVN(AuxiliaryApplication):
                 (
                     f"Cannot upgrade '{self.name}'. "
                     "'enable-version-pinning' must be set to 'false' because "
-                    "from OVN LTS version 22.03 and onwards, rolling chassis upgrades are "
-                    "supported when upgrading to minor versions as well as to any version within"
-                    "the next major OVN LTS version."
-                    "For move information, please refer to the charm guide at: "
+                    "COU only supports rolling OVN upgrades. For more information, see "
                     "https://docs.openstack.org/charm-guide/latest/project/procedures/"
                     "ovn-upgrade-2203.html#disable-version-pinning"
                 )
@@ -436,7 +452,7 @@ class OVN(AuxiliaryApplication):
         :raises MismatchedOpenStackVersions: When the units of the app are running different
                                              OpenStack versions.
         """
-        self._check_ovn_support()
+        self._check_ovn_support(target)
         self._check_version_pinning()
         super().upgrade_plan_sanity_checks(target)
 
@@ -444,14 +460,6 @@ class OVN(AuxiliaryApplication):
 @AppFactory.register_application(["ovn-dedicated-chassis"])
 class OVNPrincipal(OVN):
     """OVN principal application class."""
-
-    def _check_ovn_support(self) -> None:
-        """Check OVN version.
-
-        :raises ApplicationError: When workload version is lower than 22.03.0.
-        """
-        for unit in self.units.values():
-            OVNPrincipal._validate_ovn_support(unit.workload_version)
 
 
 @AppFactory.register_application(["ovn-central"])
