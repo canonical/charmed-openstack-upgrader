@@ -26,13 +26,6 @@ class AuxiliarySubordinateApplication(SubordinateApplication, AuxiliaryApplicati
 class OVNSubordinate(OVN, AuxiliarySubordinateApplication):
     """OVN subordinate application class."""
 
-    def _check_ovn_support(self) -> None:
-        """Check OVN version.
-
-        :raises ApplicationError: When workload version is lower than 22.03.0.
-        """
-        OVNSubordinate._validate_ovn_support(self.workload_version)
-
 
 @AppFactory.register_application(["hacluster"])
 class HACluster(AuxiliarySubordinateApplication):

@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock, call, patch
 import pytest
 
 from cou.apps.auxiliary import (
+    OVN,
     AuxiliaryApplication,
     CephMon,
     CephOsd,
@@ -26,6 +27,7 @@ from cou.apps.auxiliary import (
     RabbitMQServer,
     Vault,
 )
+from cou.apps.auxiliary_subordinate import OVNSubordinate
 from cou.apps.core import NovaCompute
 from cou.exceptions import ApplicationError, HaltUpgradePlanGeneration
 from cou.steps import (
@@ -1204,6 +1206,60 @@ async def test_ovn_central_pre_upgrade_steps(mock_pre_upgrade_steps, model):
         *mock_pre_upgrade_steps.return_value,
     ]
     mock_pre_upgrade_steps.assert_called_once_with(target, units)
+
+
+@pytest.mark.parametrize(
+    "app_class,charm",
+    [
+        (OVNSubordinate, "ovn-chassis"),
+        (OVNPrincipal, "ovn-dedicated-chassis"),
+        (OVNCentral, "ovn-central"),
+    ],
+)
+def test_ovn_zed_to_antelope_requires_fail_safe_upgrade(app_class, charm, model):
+    """Do not plan a rolling upgrade between two non-LTS OVN releases."""
+    machines = {"0": generate_cou_machine("0", "az-0")}
+    unit = Unit(name=f"{charm}/0", workload_version="22.09.1", machine=machines["0"])
+    subordinate = charm == "ovn-chassis"
+    app = app_class(
+        name=charm,
+        can_upgrade_to="23.03/stable",
+        charm=charm,
+        channel="22.09/stable",
+        config={"source": {"value": "cloud:jammy-zed"}},
+        machines=machines,
+        model=model,
+        origin="ch",
+        series="jammy",
+        subordinate_to=["nova-compute"] if subordinate else [],
+        units={} if subordinate else {unit.name: unit},
+        workload_version="22.09.1",
+    )
+    target = OpenStackRelease("antelope")
+    assert app.target_channel(target) == "23.03/stable"
+    with pytest.raises(ApplicationError, match="22.09.1.*23.03.*fail-safe"):
+        app.generate_upgrade_plan(target, force=False)
+
+
+@pytest.mark.parametrize(
+    "version,track",
+    [
+        ("22.03.2", "22.03"),
+        ("22.09.1", "22.09"),
+        ("22.03.2", "22.09"),
+        ("22.03.2", "24.03"),
+        ("23.09.1", "24.03"),
+    ],
+)
+def test_ovn_supported_rolling_upgrades(version, track):
+    """Allow same-track updates and supported transitions within an LTS interval."""
+    OVN._validate_ovn_support(version, track)
+
+
+def test_ovn_antelope_to_bobcat_requires_fail_safe_upgrade():
+    """The next pair of non-LTS releases also falls outside rolling support."""
+    with pytest.raises(ApplicationError, match="fail-safe"):
+        OVN._validate_ovn_support("23.03.2", "23.09")
 
 
 def test_ovn_principal(model):

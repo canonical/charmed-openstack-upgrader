@@ -6,6 +6,18 @@ The **plan** command is used to generate the upgrade plan; the result will be
 printed on STDOUT.
 
 
+OVN upgrade planning
+--------------------
+
+COU plans rolling OVN upgrades. For example, upgrading from Zed to Antelope
+on Jammy would move OVN from 22.09 to 23.03. Neither is a long-term support
+(LTS) release, so COU reports an error before generating the affected
+application's upgrade steps.
+
+If you encounter this error, review the
+`OVN fail-safe upgrade procedure <https://docs.ovn.org/en/latest/intro/install/ovn-upgrades.html#fail-safe-upgrade>`_.
+COU does not perform that procedure automatically.
+
 Plan for the whole cloud
 ------------------------
 
